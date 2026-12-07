@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><title>Node Rack spike — shared C++ core</title>
+<style>
+ body{font:14px system-ui;background:#16161a;color:#ddd;max-width:560px;margin:40px auto}
+ h1{font-size:18px} .row{display:flex;align-items:center;gap:10px;margin:10px 0}
+ label{width:70px} input[type=range]{flex:1} .val{width:80px;text-align:right;font-variant-numeric:tabular-nums}
+ button{background:#2b2b33;color:#ddd;border:1px solid #444;padding:6px 12px;border-radius:6px;cursor:pointer}
+ button.learn{font-size:12px} button.armed{background:#7a4;color:#000} .hw{color:#8c8;font-size:12px}
+ .note{color:#888;font-size:12px}
+</style></head><body>
+<h1>Osc → LPF → VCA (DaisySP, тот же код, что в прошивке Daisy)</h1>
+<button id="start">▶ Старт звука</button> <span id="midi" class="note"></span>
+<div id="params"></div>
+<p class="note">«MIDI learn»: нажми и покрути ручку на любом MIDI-контроллере — параметр привяжется к её CC.
+Cutoff помечен как Knob 1: на прошитом Daisy Seed он читается с потенциометра на A0.</p>
+<script>
+const P=[ // mirrors nr::kParams in core/nr_core.h
+ {id:0,name:'freq',min:40,max:2000,def:110,exp:true,unit:'Hz'},
+ {id:1,name:'cutoff',min:60,max:12000,def:1200,exp:true,unit:'Hz',hw:'Knob 1 (A0)'},
+ {id:2,name:'res',min:0,max:0.95,def:0.4},
+ {id:3,name:'level',min:0,max:1,def:0.5},
+ {id:4,name:'wave',min:0,max:2,def:1,step:1},
+];
+const toN=(p,v)=>p.exp?Math.log(v/p.min)/Math.log(p.max/p.min):(v-p.min)/(p.max-p.min);
+const fromN=(p,n)=>p.exp?p.min*Math.pow(p.max/p.min,n):p.min+(p.max-p.min)*n;
+let node=null, learning=null; const ccMap={};
+const box=document.getElementById('params');
+for(const p of P){
+  const r=document.createElement('div'); r.className='row';
+  r.innerHTML=`<label>${p.name}</label><input type=range min=0 max=1 step=${p.step?0.5:0.001}>
+   <span class=val></span><button class=learn>MIDI learn</button>${p.hw?`<span class=hw>${p.hw}</span>`:''}`;
+  box.appendChild(r);
+  p.slider=r.querySelector('input'); p.out=r.querySelector('.val'); p.btn=r.querySelector('.learn');
+  p.slider.value=toN(p,p.def);
+  p.slider.oninput=()=>send(p);
+  p.btn.onclick=()=>{ if(learning) learning.btn.classList.remove('armed'); learning=p; p.btn.classList.add('armed'); };
+  show(p);
+}
+function show(p){const v=fromN(p,+p.slider.value); p.out.textContent=p.step?['sine','saw','square'][Math.round(v)]:(v>=100?v.toFixed(0):v.toFixed(2))+(p.unit?' '+p.unit:'');}
+function send(p){show(p); if(node) node.port.postMessage({id:p.id,v:fromN(p,+p.slider.value)});}
+document.getElementById('start').onclick=async()=>{
+  if(node) return;
+  const ctx=new AudioContext();
+  const wasm=await (await fetch('nr_core.wasm')).arrayBuffer();
+  await ctx.audioWorklet.addModule('worklet.js');
+  node=new AudioWorkletNode(ctx,'nr-core',{outputChannelCount:[2],processorOptions:{wasm}});
+  node.connect(ctx.destination); P.forEach(send);
+};
+// Level 2: any MIDI controller drives the same params
+if(navigator.requestMIDIAccess) navigator.requestMIDIAccess().then(acc=>{
+  const bind=()=>{ const ins=[...acc.inputs.values()];
+    document.getElementById('midi').textContent=ins.length?'MIDI: '+ins.map(i=>i.name).join(', '):'MIDI: нет устройств';
+    ins.forEach(i=>i.onmidimessage=onMidi); };
+  acc.onstatechange=bind; bind();
+},()=>document.getElementById('midi').textContent='MIDI недоступен');
+function onMidi(e){const[s,cc,val]=e.data; if((s&0xf0)!==0xb0) return;
+  if(learning){ccMap[cc]=learning; learning.btn.classList.remove('armed'); learning.btn.textContent='CC '+cc; learning=null;}
+  const p=ccMap[cc]; if(p){p.slider.value=val/127; send(p);} }
+</script></body></html>

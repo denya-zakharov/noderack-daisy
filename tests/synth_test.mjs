@@ -1,0 +1,21 @@
+import fs from 'fs';
+const mod = new WebAssembly.Module(fs.readFileSync(process.argv[2]));
+const mk = () => { const ex = new WebAssembly.Instance(mod, {}).exports; ex._initialize(); ex.init(48000); return ex; };
+const run = (fn, prm, secs, feed) => { const ex = mk(), N = 128; let pk = 0, e = 0, n = 0, nan = 0, hits = 0;
+  const pr = new Float32Array(ex.memory.buffer, ex.prm(), 16); prm.forEach((v, k) => pr[k] = v);
+  for (let b = 0; b < secs * 48000 / N; b++) { const a = new Float32Array(ex.memory.buffer, ex.in0(), N), g = new Float32Array(ex.memory.buffer, ex.in1(), N);
+    const [h0, h1] = feed ? feed(b, a, g) : [0, 0]; hits += ex[fn](N, h0, h1); const o = new Float32Array(ex.memory.buffer, ex.out(), N);
+    for (const x of o) { if (!isFinite(x)) nan++; pk = Math.max(pk, Math.abs(x)); e += x * x; n++; } }
+  return `peak=${pk.toFixed(2)} rms=${Math.sqrt(e / n).toFixed(3)} nan=${nan} hits=${hits}`; };
+const gate8 = (b, a, g) => { for (let i = 0; i < 128; i++) g[i] = ((b * 128 + i) % 12000) < 3000 ? 1 : 0; a.fill(0); return [0, 1]; };
+console.log('tone sine      ', run('tone', [110, 0, 0, .5, 0, 0, 2, .7], 1));
+console.log('tone square+sub', run('tone', [110, 0, 1, .3, 1, 0, 2, .7], 1));
+console.log('tone fm max    ', run('tone', [220, 0, .66, .5, 0, 1, 3.5, .7], 1));
+console.log('voice drone    ', run('voice', [110, 0, 0, 0, 0, .18, 0, 0, 0, 0, .005, .4, 0, 0, 0, .7], 1));
+console.log('voice gated    ', run('voice', [110, 0, .5, .3, 0, .4, .5, .3, 0, 0, .005, .3, .8, 0, .2, .7], 2, gate8));
+console.log('voice insane   ', run('voice', [55, 0, 1, 1, 1, 1, 1, 1, 1, 1, .001, 2, 1, .5, 1, .7], 2, gate8));
+let s = 1; const noise = (b, a, g) => { for (let i = 0; i < 128; i++) { s = (s * 1664525 + 1013904223) >>> 0; a[i] = s / 2 ** 31 - 1; } return [1, 0]; };
+console.log('filter LP      ', run('filter', [800, .3, 0, 0, .3, 0], 1, noise));
+console.log('filter reso=1  ', run('filter', [800, 1, 1, 0, .3, 0], 2, noise));
+console.log('filter self-osc (no input, kicked)', run('filter', [500, 1, 0, 1, .3, 0], 2, (b, a, g) => { a.fill(b === 0 ? 1 : 0); return [1, 0]; }));
+console.log('filter HP high cut', run('filter', [15000, 1, 0, 1, .2, 2], 1, noise));

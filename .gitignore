@@ -1,0 +1,7 @@
+**/build/
+*.log
+*.bak
+kick/index.before_*.html
+patch_test/*.wav
+sweep.wav
+node_modules/
